@@ -68,6 +68,8 @@ await Linking.openURL(`https://sepolia.basescan.org/tx/${hash}`);
     }
   }
 
+  const canCashOut = hasBalance();
+
   return (
     <SafeAreaView
       style={styles.container}
@@ -89,17 +91,18 @@ await Linking.openURL(`https://sepolia.basescan.org/tx/${hash}`);
             <WalletBalance style={styles.walletBalance} />
 
             {/* Cash out (testnet) */}
-            {hasBalance() && (
-              <TouchableOpacity
-                style={[styles.claimBtn, claiming && { opacity: 0.7 }]}
-                onPress={handleClaimTestnet}
-                disabled={claiming}
-              >
-                <Text style={styles.claimBtnText}>
-                  {claiming ? "Processing…" : "Cash Out"}
-                </Text>
-              </TouchableOpacity>
-            )}
+            <TouchableOpacity
+              style={[
+                styles.claimBtn,
+                (claiming || !canCashOut) && { opacity: 0.5 },
+              ]}
+              onPress={handleClaimTestnet}
+              disabled={claiming || !canCashOut}
+            >
+              <Text style={styles.claimBtnText}>
+                {claiming ? "Processing…" : "Cash Out"}
+              </Text>
+            </TouchableOpacity>
 
             {/* Token Balances (CDP) */}
             <TokenBalances />
