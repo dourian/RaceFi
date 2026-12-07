@@ -7,6 +7,7 @@ import {
   ScrollView,
   Dimensions,
   Pressable,
+  RefreshControl,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -21,9 +22,10 @@ const { width: screenWidth } = Dimensions.get("window");
 const badgeSize = (screenWidth - spacing.xl * 2 - spacing.lg) / 2; // Two badges per row
 
 export default function TrophiesScreen() {
-  const { userChallengeStatuses } = useChallenge();
+  const { userChallengeStatuses, refreshChallengeStatuses } = useChallenge();
   const [challenges, setChallenges] = useState<Challenge[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
   // Load challenges from API
   useEffect(() => {
@@ -41,16 +43,48 @@ export default function TrophiesScreen() {
     loadChallenges();
   }, []);
 
+  const onRefresh = async () => {
+    try {
+      setRefreshing(true);
+      await Promise.all([
+        (async () => {
+          try {
+            await refreshChallengeStatuses();
+          } catch {}
+        })(),
+        (async () => {
+          try {
+            const challengesData = await ApiService.getChallenges();
+            setChallenges(challengesData);
+          } catch {}
+        })(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  console.log(userChallengeStatuses);
+
   // Get won challenges
   const wonChallenges = userChallengeStatuses
-    .filter((status) => status.status === "winner")
+    .filter((status) => status.status === "cashOut")
     .map((status) => {
       const challenge = challenges.find((c) => c.id === status.challengeId);
       return { ...status, challenge };
     })
     .filter((item) => item.challenge); // Remove any undefined challenges
 
+  const completedChallenges = userChallengeStatuses
+    .filter((status) => status.status === "completed")
+    .map((status) => {
+      const challenge = challenges.find((c) => c.id === status.challengeId);
+      return { ...status, challenge };
+    })
+    .filter((item) => item.challenge);
+
   const totalWins = wonChallenges.length;
+  const totalCompleted = completedChallenges.length;
   const totalPrizesMoney = wonChallenges.reduce(
     (sum, item) => sum + (item.winnerRewards || 0),
     0,
@@ -65,6 +99,9 @@ export default function TrophiesScreen() {
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+        }
       >
         {/* Header */}
         <View style={styles.header}>
@@ -100,21 +137,48 @@ export default function TrophiesScreen() {
           </CardContent>
         </Card>
 
-        {/* Trophy Badges */}
-        {wonChallenges.length > 0 ? (
+        {/* Trophy Badges (Wins) */}
+        {wonChallenges.length > 0 && (
           <View style={styles.trophiesContainer}>
+            <Text style={[styles.sectionHeader, { marginBottom: spacing.sm }]}>
+              Wins
+            </Text>
             <View style={styles.trophiesGrid}>
               {wonChallenges.map((item, index) => (
                 <TrophyBadge
-                  key={item.challengeId}
+                  key={`win-${item.challengeId}`}
                   challengeStatus={item}
                   challenge={item.challenge!}
                   index={index}
+                  kind="winner"
                 />
               ))}
             </View>
           </View>
-        ) : (
+        )}
+
+        {/* Completed Badges */}
+        {completedChallenges.length > 0 && (
+          <View style={styles.trophiesContainer}>
+            <Text style={[styles.sectionHeader, { marginBottom: spacing.sm }]}>
+              Completed
+            </Text>
+            <View style={styles.trophiesGrid}>
+              {completedChallenges.map((item, index) => (
+                <TrophyBadge
+                  key={`completed-${item.challengeId}`}
+                  challengeStatus={item}
+                  challenge={item.challenge!}
+                  index={index}
+                  kind="completed"
+                />
+              ))}
+            </View>
+          </View>
+        )}
+
+        {/* Empty state */}
+        {wonChallenges.length === 0 && completedChallenges.length === 0 && (
           <Card style={styles.emptyState}>
             <CardContent>
               <View style={styles.emptyContent}>
@@ -125,7 +189,7 @@ export default function TrophiesScreen() {
                 />
                 <Text style={styles.emptyTitle}>No Trophies Yet</Text>
                 <Text style={styles.emptyDescription}>
-                  Join and win challenges to earn your first trophy!
+                  Join and complete challenges to earn achievements!
                 </Text>
                 <Link href="/(tabs)" asChild>
                   <Pressable style={styles.exploreButton}>
@@ -236,8 +300,8 @@ const TrophyBadge: React.FC<{
   challengeStatus: any;
   challenge: any;
   index: number;
-}> = ({ challengeStatus, challenge, index }) => {
-  // Different colors for different challenges
+  kind?: "winner" | "completed";
+}> = ({ challengeStatus, challenge, index, kind = "winner" }) => {
   const badgeColors = [
     ["#FFD700", "#FF6B00"], // Gold to Orange
     ["#FF1493", "#8A2BE2"], // Pink to Purple
@@ -276,11 +340,15 @@ const TrophyBadge: React.FC<{
               {challenge.name}
             </Text>
 
-            {/* Prize Amount */}
+            {/* Prize/Status */}
             <View style={styles.prizeContainer}>
-              <Text style={styles.prizeAmount}>
-                {challengeStatus.winnerRewards} ETH
-              </Text>
+              {kind === "winner" ? (
+                <Text style={styles.prizeAmount}>
+                  {challengeStatus.winnerRewards} ETH
+                </Text>
+              ) : (
+                <Text style={styles.prizeAmount}>Completed</Text>
+              )}
             </View>
 
             {/* Challenge Stats */}
@@ -323,6 +391,12 @@ const styles = StyleSheet.create({
     fontSize: 28,
     fontWeight: "bold",
     marginBottom: spacing.xs,
+  },
+  sectionHeader: {
+    ...typography.h2,
+    fontSize: 16,
+    fontWeight: "700",
+    color: colors.text,
   },
   subtitle: {
     ...typography.body,

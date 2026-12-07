@@ -178,9 +178,8 @@ export default function ChallengeDetail() {
           const raceHex = BigInt(raceId).toString(16).padStart(64, "0");
           const data = `${selector}${raceHex}`;
           const to = "0x9d000e23c55f79142C29476c6313763476d4f7A0";
-          const link = `https://go.cb-w.com/ethereum?to=${to}&value=0&data=${data}&chainId=84532`;
-          const can = await Linking.canOpenURL(link);
-          if (can) await Linking.openURL(link);
+          const link = `https://go.cb-w.com/ethereum?to=${to}\u0026value=0\u0026data=${data}\u0026chainId=84532`;
+          console.log("[auto-claim] wallet link (manual):", link);
         } catch {}
 
         // Poll for on-chain Joined and then sync Supabase like the join flow does
@@ -420,35 +419,12 @@ export default function ChallengeDetail() {
         return;
       }
 
-      // 2) Try to open a wallet link; abort if we cannot
-      let openedWallet = false;
+      // 2) Do not auto-open any wallet app; instruct user to open their wallet manually
       setStakingState("awaiting_wallet");
-      // Log deeplinks for debugging
       try {
         console.log("[join] coinbaseWalletUrl:", joinData.coinbaseWalletUrl);
         console.log("[join] eip681:", joinData.eip681);
       } catch {}
-      if (joinData.coinbaseWalletUrl) {
-        const canOpenCbw = await Linking.canOpenURL(joinData.coinbaseWalletUrl);
-        if (canOpenCbw) {
-          await Linking.openURL(joinData.coinbaseWalletUrl);
-          openedWallet = true;
-        }
-      }
-      if (!openedWallet && joinData.eip681) {
-        const canOpen681 = await Linking.canOpenURL(joinData.eip681);
-        if (canOpen681) {
-          await Linking.openURL(joinData.eip681);
-          openedWallet = true;
-        }
-      }
-      if (!openedWallet) {
-        Alert.alert(
-          "Wallet not available",
-          `We couldn't open your wallet to complete staking.\nCoinbase URL: ${joinData.coinbaseWalletUrl || "(none)"}\nEIP-681: ${joinData.eip681 || "(none)"}`,
-        );
-        return;
-      }
 
       // 3) After handing off to wallet, wait for on-chain confirmation; do NOT create attendee yet
       setStakingState("awaiting_chain");
@@ -772,33 +748,11 @@ export default function ChallengeDetail() {
           const data = `${selector}${raceHex}`;
           const to = "0x9d000e23c55f79142C29476c6313763476d4f7A0";
           const link = `https://go.cb-w.com/ethereum?to=${to}\u0026value=0\u0026data=${data}\u0026chainId=84532`;
-          console.log("[consumeCredits] opening wallet link", link);
-          // Try opening without canOpenURL to avoid false negatives
-          let opened = false;
-          try {
-            await Linking.openURL(link);
-            opened = true;
-          } catch (errOpen) {
-            console.log("[consumeCredits] openURL failed, trying canOpenURL", errOpen);
-            try {
-              const can = await Linking.canOpenURL(link);
-              console.log("[consumeCredits] canOpenURL:", can);
-              if (can) {
-                await Linking.openURL(link);
-                opened = true;
-              }
-            } catch (errCan) {
-              console.log("[consumeCredits] canOpenURL error", errCan);
-            }
-          }
-          if (!opened) {
-            Alert.alert(
-              "Open your wallet",
-              `We couldn't open your wallet automatically. Use these details to claim manually:\nTo: ${to}\nData: ${data}\nValue: 0\nChain: Base Sepolia (84532)`,
-            );
-          } else {
-            Alert.alert("Wallet opened", "Approve the 0-value claim transaction to consume your credits.");
-          }
+          console.log("[consumeCredits] wallet link (manual)", link);
+          Alert.alert(
+            "Open your wallet",
+            `We won't open your wallet automatically. Use these details to claim manually:\nTo: ${to}\nData: ${data}\nValue: 0\nChain: Base Sepolia (84532)`,
+          );
         } catch (e) {
           console.log("[consumeCredits] wallet link unexpected error", e);
           Alert.alert("Wallet link failed", "Please try again or copy the claim details manually.");
@@ -1763,13 +1717,20 @@ const styles = StyleSheet.create({
     marginBottom: spacing.lg,
   },
   recordButton: {
-    backgroundColor: "#22c55e",
+    backgroundColor: "#10b981", // vivid green
     paddingVertical: spacing.md,
     paddingHorizontal: spacing.lg,
     borderRadius: borderRadius.lg,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "#059669",
+    shadowColor: "#000",
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
   recordButtonText: {
     color: "white",

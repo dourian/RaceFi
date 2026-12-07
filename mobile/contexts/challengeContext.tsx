@@ -1,6 +1,13 @@
-import { createContext, useContext, ReactNode, useEffect, useState } from "react";
+import {
+  createContext,
+  useContext,
+  ReactNode,
+  useEffect,
+  useState,
+} from "react";
 import { timeManager } from "../helpers/timeManager";
 import { ApiService } from "../services/apiService";
+import { UserBalanceService } from "../services/userBalanceService";
 import {
   UserChallengeStatus,
   ChallengeRunData,
@@ -25,6 +32,7 @@ interface ChallengeContextType {
     totalDistance: number;
     winRate: number;
   }>;
+  refreshChallengeStatuses: () => Promise<void>;
 }
 
 const ChallengeContext = createContext<ChallengeContextType | undefined>(
@@ -47,35 +55,116 @@ export const ChallengeProvider: React.FC<{ children: ReactNode }> = ({
     UserChallengeStatus[]
   >([]);
 
+  // Exposed refresher to hydrate statuses from backend
+  const refreshChallengeStatuses = async () => {
+    try {
+      const attendees = await ApiService.listCurrentUserAttendees();
+      if (!attendees.length) return;
+      setUserChallengeStatuses((prev) => {
+        const map = new Map(prev.map((s) => [s.challengeId, s] as const));
+
+        const rank = (s: string) =>
+          (
+            ({
+              "not-joined": 0,
+              joined: 1,
+              "in-progress": 2,
+              completed: 3,
+              cashOut: 4,
+            }) as const
+          )[(s as any) || "not-joined"] ?? 0;
+
+        attendees.forEach((a: any) => {
+          const cid = String(a.challenge_id ?? a.challengeId ?? a.id);
+          const existing = map.get(cid);
+
+          // Normalize server status -> app status
+          const raw = String(a.status || "").toLowerCase();
+          let serverStatus: "joined" | "in-progress" | "completed" | "cashOut" =
+            "joined";
+          if (raw === "in-progress") serverStatus = "in-progress";
+          else if (raw === "completed") serverStatus = "completed";
+          else if (
+            raw === "cashout" ||
+            raw === "cashed_out" ||
+            raw === "cash_out"
+          )
+            serverStatus = "cashOut";
+
+          const current = existing ?? {
+            ...ChallengeService.createInitialStatus(cid),
+          };
+          const nextStatus =
+            rank(serverStatus) > rank(current.status)
+              ? serverStatus
+              : current.status;
+
+          const winnerRewards =
+            typeof a.winner_rewards === "number"
+              ? a.winner_rewards
+              : typeof a.prize_amount === "number"
+                ? a.prize_amount
+                : typeof a.prize === "number"
+                  ? a.prize
+                  : current.winnerRewards;
+
+          const cashedOutAt = a.cashed_out_at
+            ? new Date(a.cashed_out_at)
+            : current.cashedOutAt;
+          const completedAt = a.completed_at
+            ? new Date(a.completed_at)
+            : (current as any).completedAt;
+          const serverDurationSeconds =
+            typeof a.duration_seconds === "number"
+              ? a.duration_seconds
+              : (current as any).serverDurationSeconds;
+
+          map.set(cid, {
+            ...current,
+            challengeId: cid,
+            status: nextStatus as any,
+            joinedAt:
+              current.joinedAt ||
+              (a.joined_at ? new Date(a.joined_at) : new Date()),
+            isWinner: (winnerRewards || 0) > 0,
+            winnerRewards,
+            cashedOutAt,
+            completedAt,
+            serverDurationSeconds,
+          } as any);
+
+          // Auto-credit winnings to local balance once when server shows cashOut with rewards
+          try {
+            if (winnerRewards > 0) {
+              const bal = UserBalanceService.getBalance();
+              const alreadyCredited = bal.transactions.some(
+                (t) => t.type === "win" && t.challengeId === cid,
+              );
+              if (!alreadyCredited) {
+                const name = a.challenge_name || a.name || cid;
+                UserBalanceService.addWinnings(
+                  cid,
+                  String(name),
+                  Number(winnerRewards),
+                );
+              }
+            }
+          } catch {}
+        });
+
+        return Array.from(map.values());
+      });
+    } catch (e) {
+      console.warn(
+        "Failed to hydrate challenge statuses:",
+        (e as any)?.message || e,
+      );
+    }
+  };
+
   // Hydrate joined challenges from backend on mount or when user changes
   useEffect(() => {
-    const hydrateFromServer = async () => {
-      try {
-        const attendees = await ApiService.listCurrentUserAttendees();
-        if (!attendees.length) return;
-        setUserChallengeStatuses((prev) => {
-          const map = new Map(prev.map((s) => [s.challengeId, s] as const));
-          attendees.forEach((a) => {
-            const cid = String(a.challenge_id);
-            const existing = map.get(cid);
-            // Only upgrade to at least "joined" if not already in a more advanced state
-            if (!existing || existing.status === "not-joined") {
-              // Normalize status coming from attendees table; treat any attendee row as joined
-              map.set(cid, {
-                challengeId: cid,
-                status: a.status === "in-progress" || a.status === "completed" ? (a.status as any) : "joined",
-                joinedAt: existing?.joinedAt || new Date(),
-              });
-            }
-          });
-          return Array.from(map.values());
-        });
-      } catch (e) {
-        console.warn("Failed to hydrate challenge statuses:", (e as any)?.message || e);
-      }
-    };
-
-    hydrateFromServer();
+    refreshChallengeStatuses();
   }, [user?.id]);
 
   const joinChallenge = (challengeId: string) => {
@@ -160,35 +249,32 @@ export const ChallengeProvider: React.FC<{ children: ReactNode }> = ({
     timeManager.resetToRealTime();
   };
 
-
   const getUserStats = async () => {
     const challenges = await ApiService.getChallenges();
-    // Include both winner and cashOut statuses as wins
-    const wonChallenges = userChallengeStatuses.filter(
-      (status) => status.status === "winner" || status.status === "cashOut",
-    );
-    const completedChallenges = userChallengeStatuses.filter(
-      (status) =>
-        status.status === "completed" ||
-        status.status === "winner" ||
-        status.status === "cashOut",
+
+    // Count wins if winnerRewards > 0
+    const winStatuses = userChallengeStatuses.filter(
+      (s) => (s.winnerRewards ?? 0) > 0,
     );
 
-    const totalWins = wonChallenges.length;
-    const totalEarnings = wonChallenges.reduce(
-      (sum, status) => sum + (status.winnerRewards || 0),
+    // Completed or better (for distance): completed, cashOut
+    const completedOrBetter = userChallengeStatuses.filter(
+      (s) => s.status === "completed" || s.status === "cashOut",
+    );
+
+    const totalWins = winStatuses.length;
+    const totalEarnings = userChallengeStatuses.reduce(
+      (sum, s) => sum + ((s.winnerRewards as number) || 0),
       0,
     );
 
-    let totalDistance = 0;
-    wonChallenges.forEach((status) => {
-      const challenge = challenges.find(
-        (c: any) => c.id === status.challengeId,
-      );
-      if (challenge) {
-        totalDistance += challenge.distanceKm;
-      }
-    });
+    const distMap = new Map(
+      challenges.map((c: any) => [c.id, c.distanceKm] as const),
+    );
+    const totalDistance = completedOrBetter.reduce((sum, s) => {
+      const d = distMap.get(s.challengeId as any) || 0;
+      return sum + d;
+    }, 0);
 
     const totalJoined = userChallengeStatuses.length;
     const winRate = totalJoined > 0 ? (totalWins / totalJoined) * 100 : 0;
@@ -210,6 +296,7 @@ export const ChallengeProvider: React.FC<{ children: ReactNode }> = ({
     resetChallenge,
     resetAllChallenges,
     getUserStats,
+    refreshChallengeStatuses,
   };
 
   return (
